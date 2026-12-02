@@ -16,10 +16,13 @@ const folderId = '10GVTrzEPG2EaNrsEKVbEKwrWyrhluE4u';
 
 class Bucket {
   constructor() { this.objects = new Map(); this.sequence = 0; this.failLive = false; }
-  async get(key) {
+  async get(key, options) {
     const value = this.objects.get(key); if (!value) return null;
-    return { etag: value.etag, body: new Blob([value.bytes]).stream(), json: async () => JSON.parse(new TextDecoder().decode(value.bytes)) };
+    this.lastRange = options?.range;
+    const bytes = options?.range ? value.bytes.slice(options.range.offset, options.range.offset + options.range.length) : value.bytes;
+    return { etag: value.etag, size: bytes.length, body: new Blob([bytes]).stream(), json: async () => JSON.parse(new TextDecoder().decode(bytes)) };
   }
+  async head(key) { const value = this.objects.get(key); return value ? { etag: value.etag, size: value.bytes.length } : null; }
   async put(key, value, options = {}) {
     if (this.failLive && key === 'orders/latest.json') throw new Error('live pointer unavailable');
     const previous = this.objects.get(key), condition = options.onlyIf;
@@ -151,8 +154,61 @@ test('MCP discovery is anonymous but all tool execution is owner-only and health
   const api = await apiPromise, bucket = new Bucket(), clock = runtime();
   const rpc = (method, params) => jsonRequest('https://dashboard.example/mcp', { jsonrpc: '2.0', id: 1, method, params });
   const discovered = await (await api.handleMcp(rpc('server/discover'), bucket, null, clock)).json(); assert.deepEqual(discovered.result.supportedVersions, ['2026-07-28']);
-  const listed = await (await api.handleMcp(rpc('tools/list'), bucket, null, clock)).json(); assert.equal(listed.result.tools.length, 5);
+  const listed = await (await api.handleMcp(rpc('tools/list'), bucket, null, clock)).json(); assert.equal(listed.result.tools.length, 8);
   const denied = await (await api.handleMcp(rpc('tools/call', { name: 'drive_sync_status' }), bucket, null, clock)).json(); assert.equal(denied.result.isError, true);
   const recorded = await (await api.handleMcp(rpc('tools/call', { name: 'record_drive_sync', arguments: { status: 'error', message: 'failed https://dashboard.example/api/drive-sync/secret-ticket Bearer abc', cadenceMinutes: 5 } }), bucket, user, clock)).json(); assert.equal(recorded.result.isError, undefined);
   const status = await (await api.handleDriveStatus(new Request('https://dashboard.example/api/drive-status'), bucket)).json(); assert.equal(status.syncCadenceMinutes, 5); assert.ok(!status.lastError.includes('secret-ticket')); assert.ok(!status.lastError.includes('abc')); assert.ok(status.lastCheckedAt);
+});
+
+test('native MCP transfer parts enforce owner, byte/index bounds, expiry, tamper detection, and idempotency', async () => {
+  const api = await apiPromise, bucket = new Bucket(), clock = runtime();
+  const transfer = await api.prepareDriveImport(mcpRequest(), bucket, user, driveFile(), clock);
+  assert.equal(transfer.maxTransferParts, 160); assert.equal(transfer.transferPartBytes, 262144);
+  const input = { transferId: transfer.transferId, index: 0, content: '{"value":"ไทย"}' };
+  await assert.rejects(api.writeTransferPart(bucket, null, input, clock), error => error.status === 401);
+  await assert.rejects(api.writeTransferPart(bucket, { ...user, userId: 'another-owner-id' }, input, clock), error => error.status === 403);
+  await assert.rejects(api.writeTransferPart(bucket, user, { ...input, transferId: input.transferId + 'x' }, clock), error => error.status === 404);
+  await assert.rejects(api.writeTransferPart(bucket, user, { ...input, index: 160 }, clock), error => error.code === 'INVALID_PART_INDEX');
+  await assert.rejects(api.writeTransferPart(bucket, user, { ...input, content: 'ก'.repeat(90000) }, clock), error => error.code === 'TRANSFER_PART_TOO_LARGE');
+  await assert.rejects(api.writeTransferPart(bucket, user, { ...input, content: '\uD800' }, clock), error => error.code === 'INVALID_PART_TEXT');
+  const first = await api.writeTransferPart(bucket, user, input, clock); assert.equal(first.idempotent, false);
+  const retry = await api.writeTransferPart(bucket, user, input, clock); assert.equal(retry.idempotent, true); assert.equal(first.sha256, retry.sha256);
+  await assert.rejects(api.writeTransferPart(bucket, user, { ...input, content: 'changed' }, clock), error => error.code === 'TRANSFER_PART_CONFLICT');
+  await assert.rejects(api.writeTransferPart(bucket, user, input, { ...clock, now: () => new Date('2026-12-02T10:46:00Z') }), error => error.status === 410);
+  assert.equal(bucket.objects.has('orders/latest.json'), false);
+});
+
+test('native transfer finish waits for every part, streams in order, and returns the same receipt on replay', async () => {
+  const api = await apiPromise, bucket = new Bucket(), clock = runtime();
+  const transfer = await api.prepareDriveImport(mcpRequest(), bucket, user, driveFile(), clock);
+  const text = JSON.stringify(payload('direct.xlsx')), split = Math.floor(text.length / 2);
+  await api.writeTransferPart(bucket, user, { transferId: transfer.transferId, index: 0, content: text.slice(0, split) }, clock);
+  await assert.rejects(api.finishTransfer(mcpRequest(), bucket, user, { transferId: transfer.transferId, parts: 2 }, clock), error => error.code === 'TRANSFER_PART_MISSING');
+  assert.equal(bucket.objects.has('orders/latest.json'), false);
+  await api.writeTransferPart(bucket, user, { transferId: transfer.transferId, index: 1, content: text.slice(split) }, clock);
+  const published = await api.finishTransfer(mcpRequest(), bucket, user, { transferId: transfer.transferId, parts: 2 }, clock);
+  assert.equal(published.ok, true); assert.equal(published.driveSource.fileId, 'driveFile001');
+  const again = await api.finishTransfer(mcpRequest(), bucket, user, { transferId: transfer.transferId, parts: 2 }, clock);
+  assert.equal(again.revision, published.revision);
+  const pointer = await (await bucket.get('orders/latest.json')).json();
+  const snapshot = await (await bucket.get(pointer.key)).json(); assert.equal(snapshot.rows.length, 8);
+  await assert.rejects(api.writeTransferPart(bucket, user, { transferId: transfer.transferId, index: 2, content: 'ignored' }, clock), error => error.code === 'TRANSFER_CLOSED');
+});
+
+test('native raw-file part reads use bounded R2 ranges and reject other owners or invalid ranges', async () => {
+  const api = await apiPromise, bucket = new Bucket(), clock = runtime(), job = await queued(api, bucket, clock);
+  const part = await api.readDriveUploadPart(bucket, user, { jobId: job.jobId, offset: 2, length: 3 });
+  assert.deepEqual(bucket.lastRange, { offset: 2, length: 3 });
+  assert.deepEqual(new Uint8Array(Buffer.from(part.base64, 'base64')), raw.slice(2, 5)); assert.equal(part.nextOffset, 5); assert.equal(part.total, raw.length);
+  const end = await api.readDriveUploadPart(bucket, user, { jobId: job.jobId, offset: 5, length: 192 * 1024 }); assert.equal(end.nextOffset, null); assert.equal(end.length, 3);
+  await assert.rejects(api.readDriveUploadPart(bucket, { ...user, userId: 'other' }, { jobId: job.jobId, offset: 0, length: 3 }), error => error.status === 403);
+  for (const input of [{ offset: -1, length: 1 }, { offset: 8, length: 1 }, { offset: 0, length: 196609 }, { offset: 0, length: 0 }]) await assert.rejects(api.readDriveUploadPart(bucket, user, { jobId: job.jobId, ...input }), error => error.status === 416);
+});
+
+test('MCP accepts bounded transfer content larger than the old discovery request limit', async () => {
+  const api = await apiPromise, bucket = new Bucket(), clock = runtime();
+  const transfer = await api.prepareDriveImport(mcpRequest(), bucket, user, driveFile(), clock);
+  const rpc = jsonRequest('https://dashboard.example/mcp', { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'write_drive_transfer_part', arguments: { transferId: transfer.transferId, index: 0, content: ' '.repeat(120000) } } });
+  const result = await (await api.handleMcp(rpc, bucket, user, clock)).json();
+  assert.equal(result.result.isError, undefined); assert.equal(result.result.structuredContent.bytes, 120000);
 });
