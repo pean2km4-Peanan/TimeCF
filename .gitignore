@@ -1,0 +1,15 @@
+node_modules/
+*.tar.gz
+*.zip
+__pycache__/
+dist/
+.vinext/
+.next/
+.wrangler/
+.sites-runtime/
+.sites-checkout/
+.env*
+.dev.vars*
+!.env.example
+*.tsbuildinfo
+outputs/

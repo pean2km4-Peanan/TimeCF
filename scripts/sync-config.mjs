@@ -1,0 +1,10 @@
+import fs from 'node:fs/promises';
+import vm from 'node:vm';
+const context={window:{}};
+vm.runInNewContext(await fs.readFile(new URL('../public/data/orders.js',import.meta.url),'utf8'),context);
+const {rows,...base}=context.window.ORDER_DATA;
+await fs.mkdir(new URL('../config/',import.meta.url),{recursive:true});
+await fs.writeFile(new URL('../config/base-data.json',import.meta.url),JSON.stringify(base,null,2)+'\n');
+await fs.writeFile(new URL('../public/data/base.js',import.meta.url),'window.ORDER_BASE = '+JSON.stringify(base)+';\n');
+await fs.copyFile(new URL('../public/import-parser.js',import.meta.url),new URL('../lib/import-parser.cjs',import.meta.url));
+console.log('Fixed Data/KPI configuration and parser synchronized.');

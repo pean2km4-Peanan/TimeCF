@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#4c256f">
+  <meta name="description" content="รายงานสถานะใบสั่งและติดตาม KPI การไฟฟ้าจังหวัดน่าน ปี 2569">
+  <title>สถานะใบสั่ง 2569 · PEA NAN</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="import.css">
+  <script defer src="data/base.js"></script>
+  <script defer src="engine.js"></script>
+  <script defer src="data-loader.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">ข้ามไปยังรายงาน</a>
+  <aside class="sidebar" aria-label="ตัวกรองการไฟฟ้า">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">P</span><div><strong>PEA NAN</strong><span>ติดตามงานใบสั่ง</span></div><button class="sidebar-close icon-button" aria-label="ปิดตัวกรอง">×</button></div>
+    <nav class="nav-links" aria-label="ส่วนของรายงาน">
+      <a class="nav-link active" href="#overview"><span aria-hidden="true">▦</span> ภาพรวมใบสั่ง</a>
+      <a class="nav-link" href="#kpi"><span aria-hidden="true">◎</span> KPI การไฟฟ้า</a>
+      <a class="nav-link" href="#orders"><span aria-hidden="true">≡</span> รายการใบสั่ง</a>
+    </nav>
+    <div class="filter-title"><h2>การไฟฟ้า</h2><span id="officeCount" class="muted"></span></div>
+    <div class="filter-actions"><button id="selectAll" class="text-button">เลือกทั้งหมด</button><button id="selectNone" class="text-button">ล้างการเลือก</button></div>
+    <div id="officeFilters" class="office-filters"></div>
+    <p class="sidebar-hint">เลือกได้มากกว่า 1 แห่ง<br>KPI รวมหน่วยงานย่อยทั้งกลุ่ม<br>ตามการไฟฟ้าหลักที่เลือก</p>
+    <div class="sidebar-footer"><span class="year-tag">ปี 2569</span><p>ข้อมูลจากใบสั่ง SAP<br><span class="muted">และตารางจับคู่การไฟฟ้า</span></p><button class="text-button method-open">ที่มาและวิธีคำนวณ</button></div>
+  </aside>
+  <div class="sidebar-backdrop" id="filterBackdrop"></div>
+  <main id="main" class="main">
+    <header class="topbar"><div><button class="mobile-filter button" aria-label="เปิดตัวกรองการไฟฟ้า">☷ ตัวกรอง</button><span class="eyebrow">PEA NAN <span class="divider">/</span> OPERATIONS</span></div><div class="header-actions"><button class="button" id="importButton">อัปเดตข้อมูล</button><button class="button" id="printButton"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7z"/></svg>พิมพ์รายงาน</button><button class="button button-primary" id="exportButton"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/></svg>ส่งออก CSV</button></div></header>
+    <p id="sharedDataNotice" class="data-source-note" role="status">กำลังตรวจข้อมูลส่วนกลาง…</p><section id="overview" class="overview">
+      <div class="page-heading"><div><div class="eyebrow">WORK ORDER MONITOR</div><h1>ภาพรวมสถานะใบสั่ง <span class="title-year">2569</span></h1><p>เห็นงานที่ปิดแล้ว งานระหว่างดำเนินการ และสิ่งที่ต้องติดตาม</p></div><div class="snapshot"><span class="scope-pill">เปิดใบสั่งปี 2569</span><p id="coverageText">กำลังอ่านข้อมูล…</p></div></div>
+      <div class="coverage-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/></svg><span id="coverageNotice"></span><button class="text-button method-open">ดูรายละเอียด</button></div>
+      <div class="toolbar"><div class="select-field"><label for="typeFilter">ประเภทใบสั่ง</label><select id="typeFilter"><option value="all">ทุกประเภท</option></select></div><div class="select-field"><label for="monthFilter">เดือนที่เปิด</label><select id="monthFilter"><option value="all">ทุกเดือน ปี 2569</option></select></div><div class="select-field"><label for="stageFilter">สถานะงาน</label><select id="stageFilter"><option value="all">ทุกสถานะ</option></select></div><div class="select-field date-field"><label for="asOf">วันอ้างอิงอายุงาน</label><input type="date" id="asOf" value="2026-12-02" min="2026-01-01"></div><button class="text-button" id="resetFilters">รีเซ็ตตัวกรอง</button></div>
+      <label class="carry-option"><input type="checkbox" id="carryIn"> รวมใบสั่งปีก่อนที่ยังไม่ปิด CLSD <span id="carryCount" class="muted"></span></label>
+      <div id="metrics" class="metrics" aria-live="polite"></div>
+      <div class="analytics">
+        <section class="panel"><div class="panel-head"><div><h2>งานอยู่ในขั้นตอนไหน</h2><p>สถานะระบบล่าสุดในไฟล์</p></div><span class="chip" id="closureChip"></span></div><div id="statusChart" class="status-list"></div><p class="chart-footnote">CLSD = ปิดใบสั่ง · TECO = เสร็จทางเทคนิค<br>แต่ละใบสั่งแสดงในขั้นตอนเดียวตามลำดับสถานะ</p></section>
+        <section class="panel"><div class="panel-head"><div><h2>ใบสั่งที่เปิดรายเดือน</h2><p>จำนวนใบสั่ง แยกตามสถานะล่าสุด</p></div><span class="muted">2569</span></div><div class="legend"><span class="legend-item"><i class="swatch closed"></i>CLSD</span><span class="legend-item"><i class="swatch technical"></i>TECO</span><span class="legend-item"><i class="swatch open"></i>สถานะอื่น</span></div><div id="monthlyChart" class="monthly-chart"></div><p class="chart-footnote">เฉพาะใบสั่งเปิดปี 2569 · แยกเดือนจากวันที่สร้าง ไม่ใช่วันที่ปิดงาน</p></section>
+      </div>
+      <div id="insights" class="insights" aria-label="ประเด็นที่ควรติดตาม"></div>
+    </section>
+    <section id="kpi" class="section">
+      <div class="section-heading"><div><div class="eyebrow">PERFORMANCE</div><h2>KPI การปิดใบสั่ง ZW03</h2><p>รวมทุกการไฟฟ้าย่อย ภายใต้การไฟฟ้าหลักที่เลือก</p></div><button class="button method-open">เกณฑ์และสูตรคำนวณ</button></div>
+      <div class="kpi-note"><strong>เกณฑ์อ้างอิงชั่วคราว</strong><span>ไฟล์ KPI ระบุปี 2568 และรอเป้าหมายปี 2569 ผลด้านล่างยังไม่ใช่คะแนน KPI รับรอง</span></div>
+      <div class="kpi-tools"><div class="select-field"><label for="kpiScope">ช่วงเปิดใบสั่งสำหรับ KPI</label><select id="kpiScope"><option value="oct">1 ม.ค. – 31 ต.ค. 2569 (เทียบช่วงเดิม)</option><option value="year">1 ม.ค. – 31 ธ.ค. 2569</option></select></div><div class="select-field"><label for="closureMode">สถานะที่นับเข้าตัวเศษ</label><select id="closureMode"><option value="CLSD">CLSD เท่านั้น (ค่าเริ่มต้น)</option><option value="CLSD_TECO">CLSD หรือ TECO (ทดลองเปรียบเทียบ)</option></select></div><p class="muted">ตัวกรองประเภท เดือน สถานะ และการค้นหา<br>ไม่มีผลต่อฐาน KPI</p></div>
+      <div id="kpiCards" class="kpi-grid"></div>
+      <p class="chart-footnote" id="kpiFootnote"></p>
+    </section>
+    <section id="types" class="section">
+      <div class="section-heading"><div><h2>สถานะแยกตามประเภทใบสั่ง</h2><p>อัตราปิดงานของประเภทอื่นเป็นตัวชี้วัดติดตามภายใน</p></div></div>
+      <div class="table-panel"><div class="table-wrap"><table class="type-table"><thead><tr><th>ประเภท</th><th class="num">ทั้งหมด</th><th class="num">ปิด CLSD</th><th class="num">TECO</th><th class="num">สถานะอื่น</th><th class="num">อัตราปิด CLSD</th><th>สัดส่วนปิดงาน</th></tr></thead><tbody id="typeTableBody"></tbody></table></div></div>
+    </section>
+    <section id="orders" class="section">
+      <div class="section-heading"><div><div class="eyebrow">ORDER REGISTER</div><h2>รายการใบสั่ง</h2><p id="tableSummary">ทุกข้อมูลตามตัวกรองที่เลือก</p></div><span class="chip">คลิกเลขใบสั่งเพื่อดูรายละเอียด</span></div>
+      <div class="table-panel"><div class="table-toolbar"><div class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="searchInput" aria-label="ค้นหาใบสั่ง" placeholder="ค้นหาเลขใบสั่ง รายละเอียด หรือสถานะระบบ"></div><div class="table-options"><label for="sortOrder">เรียงตาม</label><select id="sortOrder"><option value="attention">งานที่ต้องติดตามก่อน</option><option value="newest">วันที่เปิดล่าสุด</option><option value="oldest">วันที่เปิดเก่าสุด</option><option value="id">เลขใบสั่ง</option></select><label for="pageSize">แสดง</label><select id="pageSize"><option>25</option><option>50</option><option>100</option></select></div></div><div class="table-wrap"><table class="orders-table"><thead><tr><th>ใบสั่ง / รายละเอียด</th><th>ประเภท</th><th>การไฟฟ้า</th><th>วันที่เปิด</th><th class="num">วันจากวันเปิด</th><th>สถานะระบบ</th><th>ขั้นตอน</th><th>กำหนดเสร็จ</th></tr></thead><tbody id="ordersBody"></tbody></table></div><div class="pagination"><span id="pageInfo" class="muted"></span><div><button class="button" id="prevPage">ก่อนหน้า</button><span id="pageNumber"></span><button class="button" id="nextPage">ถัดไป</button></div></div></div>
+    </section>
+    <footer class="footer"><p>PEA NAN · รายงานสถานะใบสั่ง ปี 2569</p><button class="text-button method-open">แหล่งข้อมูลและข้อจำกัดการวัดผล</button></footer>
+  </main>
+  <dialog id="detailDialog" aria-labelledby="detailTitle"><div class="dialog-head"><div><span class="eyebrow">WORK ORDER</span><h2 id="detailTitle"></h2></div><button class="icon-button dialog-close" aria-label="ปิดรายละเอียด">×</button></div><div id="detailContent"></div></dialog>
+  <dialog id="methodDialog" aria-labelledby="methodTitle"><div class="dialog-head"><div><span class="eyebrow">DATA & METHODOLOGY</span><h2 id="methodTitle">ที่มาและวิธีคำนวณ</h2></div><button class="icon-button dialog-close" aria-label="ปิดวิธีคำนวณ">×</button></div><div id="methodContent" class="method-content"></div></dialog>
+  <dialog id="importDialog" aria-labelledby="importTitle"><div class="dialog-head"><div><span class="eyebrow">UPDATE SHARED DATA</span><h2 id="importTitle">อัปเดตข้อมูลใบสั่ง</h2></div><button class="icon-button dialog-close" aria-label="ปิดการนำเข้าข้อมูล">×</button></div><div id="importContent"></div></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <noscript>โปรดเปิด JavaScript เพื่อใช้งาน Dashboard</noscript>
+</body>
+</html>
