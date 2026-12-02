@@ -13,12 +13,17 @@
     const dateParts = Object.fromEntries(parts.map(part=>[part.type,part.value]));
     return `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
   };
-  const state = {file:null,preview:null,sourceHash:null,error:'',busy:false,saving:false,asOf:initialDate(),revision:null,generation:0,worker:null};
+  const DRIVE_FOLDER_URL = 'https://drive.google.com/drive/folders/10GVTrzEPG2EaNrsEKVbEKwrWyrhluE4u';
+  const state = {file:null,preview:null,sourceHash:null,error:'',busy:false,saving:false,queued:false,asOf:initialDate(),revision:null,generation:0,worker:null};
   let workerUrl = null;
 
   function safeLink(value) {
     try { const url = new URL(value,location.href); return ['https:','http:'].includes(url.protocol) ? url.href : '#'; }
     catch { return '#'; }
+  }
+  function driveLink(value) {
+    try { const url=new URL(value);return url.protocol==='https:'&&['drive.google.com','docs.google.com'].includes(url.hostname)?url.href:null; }
+    catch{return null;}
   }
   function activeSession() { return store?.session || {}; }
   function errorText(error) {
@@ -36,7 +41,8 @@
   function discard() {
     state.generation++;
     clearWorker();
-    Object.assign(state,{file:null,preview:null,sourceHash:null,error:'',busy:false,saving:false,asOf:initialDate(),revision:store?.revision ?? 'seed'});
+    Object.assign(state,{file:null,preview:null,sourceHash:null,error:'',busy:false,saving:false,queued:false,asOf:initialDate(),revision:store?.revision ?? 'seed'});
+    if(store)store.importBusy=false;
   }
   function summaryFrom(preview) {
     const rows = preview.data.rows;
@@ -48,7 +54,7 @@
   }
   function sessionMarkup() {
     const session = activeSession();
-    if (session.canPublish) return `<div class="import-access authorized"><span class="import-access-label">ผู้ดูแลข้อมูล</span><p>${esc(session.displayName || 'เข้าสู่ระบบแล้ว')} สามารถยืนยันอัปเดตข้อมูลที่ผู้เข้าชมทุกคนเห็น</p></div>`;
+    if (session.canPublish) return `<div class="import-access authorized"><span class="import-access-label">ผู้ดูแลข้อมูล</span><p>${esc(session.displayName || 'เข้าสู่ระบบแล้ว')} สามารถส่งไฟล์เข้า Google Drive เพื่ออัปเดตข้อมูลที่ผู้เข้าชมทุกคนเห็น</p></div>`;
     const signIn = safeLink(session.signInUrl || store?.apiPath?.('/signin-with-chatgpt?return_to=%2F%23import') || '/signin-with-chatgpt?return_to=%2F%23import');
     return `<div class="import-access"><div><span class="import-access-label">${session.authenticated ? 'สิทธิ์เข้าชม' : 'เปิดดูได้โดยไม่ต้องเข้าสู่ระบบ'}</span><p>เลือกไฟล์เพื่อตรวจสอบได้ การเผยแพร่ข้อมูลส่วนกลางใช้บัญชีผู้ดูแล</p></div>${session.authenticated ? '' : `<a class="button import-signin" href="${esc(signIn)}" target="_top">เข้าสู่ระบบผู้ดูแล</a>`}</div>`;
   }
@@ -61,13 +67,21 @@
     return `<div class="import-warnings"><h3>ข้อสังเกตจากไฟล์</h3><ul>${warnings.slice(0,15).map(text=>`<li>${esc(text)}</li>`).join('')}</ul>${warnings.length>15?`<p>และอีก ${format(warnings.length-15)} ข้อสังเกต</p>`:''}</div>`;
   }
   function render() {
+    if(store)store.importBusy=state.busy;
     const hasPreview=!!state.preview;
     const summary=hasPreview?summaryFrom(state.preview):null;
     const canPublish=!!activeSession().canPublish;
     const closeButtons=dialog.querySelectorAll('.dialog-close');
     closeButtons.forEach(el=>{el.disabled=state.saving});
+    if(state.queued){
+      content.innerHTML=`<div class="import-queued" role="status"><div class="import-queued-mark" aria-hidden="true">✓</div><h3>รับไฟล์แล้ว รอเก็บลง Google Drive<br>และอัปเดต Dashboard</h3><p>ระบบจะจัดเก็บไฟล์และตรวจข้อมูลล่าสุดในรอบซิงก์ถัดไป ข้อมูลเดิมยังแสดงจนกว่าไฟล์จะเก็บลง Drive และตรวจผ่านเรียบร้อย</p><p class="import-small">สามารถปิดหน้าต่างนี้ได้ เมื่อมีข้อมูลชุดใหม่ หน้า Dashboard จะโหลดข้อมูลให้อัตโนมัติ</p><a class="button import-folder-link" href="${DRIVE_FOLDER_URL}" target="_blank" rel="noopener noreferrer">เปิดโฟลเดอร์ Google Drive</a><div class="import-queued-actions"><button type="button" class="button button-primary" id="importQueuedClose">กลับไปดู Dashboard</button></div></div>`;
+      document.getElementById('importQueuedClose').onclick=()=>dialog.close();
+      return;
+    }
+    const currentDrive=store?.current?.meta?.driveSource;
+    const currentDriveUrl=driveLink(currentDrive?.url);
     content.innerHTML=`
-      <div class="import-intro"><p>อัปเดตไฟล์ใบสั่งรูปแบบเดียวกับ <strong>ใบสั่ง69.xlsx</strong> ระบบตรวจครบ 8 ชีตก่อนแทนที่ข้อมูลส่วนกลาง</p><p class="import-small">ใช้ฐานการไฟฟ้าจาก Data เดิม และเกณฑ์ KPI ปี 2568 ต่อไป</p></div>
+      <div class="import-intro"><p>ส่งไฟล์รูปแบบเดียวกับ <strong>ใบสั่ง69.xlsx</strong> ระบบตรวจครบ 8 ชีตและเก็บต้นฉบับลง Google Drive ก่อนอัปเดต Dashboard</p><p class="import-small">ใช้ฐานการไฟฟ้าจาก Data เดิม และเกณฑ์ KPI ปี 2568 ต่อไป</p><div class="import-drive-links"><a href="${DRIVE_FOLDER_URL}" target="_blank" rel="noopener noreferrer">โฟลเดอร์เก็บไฟล์ใบสั่ง</a>${currentDriveUrl?`<a href="${esc(currentDriveUrl)}" target="_blank" rel="noopener noreferrer">ไฟล์ที่กำลังแสดง: ${esc(currentDrive.name||'เปิดใน Google Drive')}</a>`:''}</div></div>
       ${sessionMarkup()}
       <div class="import-form-grid">
         <div class="import-field"><label for="importAsOf">วันที่อ้างอิงข้อมูลชุดใหม่</label><input type="date" id="importAsOf" value="${esc(state.asOf)}" min="2026-01-01" ${state.busy?'disabled':''}><p class="import-small">ใช้คำนวณอายุจากวันเปิดและงานเกินวันสิ้นสุดพื้นฐาน</p></div>
@@ -80,8 +94,8 @@
         <label class="button import-file-button">${state.file?'เปลี่ยนไฟล์':'เลือกไฟล์ Excel'}<input type="file" id="importFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="เลือกไฟล์ใบสั่ง Excel" ${state.busy?'disabled':''}></label>
       </div>
       ${state.error?`<div class="import-error" role="alert"><strong>ยังไม่สามารถอัปเดตข้อมูล</strong><p>${esc(state.error)}</p></div>`:''}
-      <div id="importLiveStatus" class="import-status" role="status" aria-live="polite">${state.saving?'กำลังบันทึกและเผยแพร่ข้อมูลส่วนกลาง…':state.busy?'กำลังอ่านและตรวจสอบข้อมูล กรุณารอสักครู่…':hasPreview?'ตรวจสอบไฟล์แล้ว กรุณาดูยอดสรุปก่อนยืนยัน':state.file?'กดตรวจสอบไฟล์เพื่อดูยอดก่อนอัปเดต':''}</div>
-      ${hasPreview?`<section class="import-preview" aria-label="ผลตรวจไฟล์ก่อนอัปเดต"><div class="import-preview-head"><h3>ผลตรวจไฟล์</h3><span>ครบ 8 ชีต</span></div><div class="import-preview-metrics"><div><span>ใบสั่งทั้งหมด</span><strong>${format(summary.total)}</strong></div><div><span>เปิดปี 2569</span><strong>${format(summary.current)}</strong></div><div><span>ปิด CLSD ปี 2569</span><strong>${format(summary.closed)}</strong></div><div><span>TECO ปี 2569</span><strong>${format(summary.technical)}</strong></div></div><dl class="import-preview-detail"><div><dt>ข้อมูลเปิดใบสั่งล่าสุด</dt><dd>${formatDate(summary.latest)}</dd></div><div><dt>ใบสั่งปีก่อนในไฟล์</dt><dd>${format(summary.prior)} รายการ</dd></div><div><dt>วันที่อ้างอิงชุดใหม่</dt><dd>${formatDate(state.asOf)}</dd></div><div><dt>ศูนย์ต้นทุนไม่ตรง Data</dt><dd>${format(summary.unmapped)} รายการ</dd></div></dl>${warningMarkup(state.preview,summary)}<p class="import-replace-note">เมื่อยืนยัน ระบบจะแทนที่รายการใบสั่งทั้งหมดด้วยไฟล์นี้ ผู้เข้าชมทุกคนจะเห็นข้อมูลชุดใหม่เมื่อเปิดหรือโหลดหน้าเว็บใหม่</p></section>`:''}
+      <div id="importLiveStatus" class="import-status" role="status" aria-live="polite">${state.saving?'กำลังส่งไฟล์เข้าคิวเก็บลง Google Drive…':state.busy?'กำลังอ่านและตรวจสอบข้อมูล กรุณารอสักครู่…':hasPreview?'ตรวจสอบไฟล์แล้ว กรุณาดูยอดสรุปก่อนยืนยัน':state.file?'กดตรวจสอบไฟล์เพื่อดูยอดก่อนอัปเดต':''}</div>
+      ${hasPreview?`<section class="import-preview" aria-label="ผลตรวจไฟล์ก่อนอัปเดต"><div class="import-preview-head"><h3>ผลตรวจไฟล์</h3><span>ครบ 8 ชีต</span></div><div class="import-preview-metrics"><div><span>ใบสั่งทั้งหมด</span><strong>${format(summary.total)}</strong></div><div><span>เปิดปี 2569</span><strong>${format(summary.current)}</strong></div><div><span>ปิด CLSD ปี 2569</span><strong>${format(summary.closed)}</strong></div><div><span>TECO ปี 2569</span><strong>${format(summary.technical)}</strong></div></div><dl class="import-preview-detail"><div><dt>ข้อมูลเปิดใบสั่งล่าสุด</dt><dd>${formatDate(summary.latest)}</dd></div><div><dt>ใบสั่งปีก่อนในไฟล์</dt><dd>${format(summary.prior)} รายการ</dd></div><div><dt>วันที่อ้างอิงชุดใหม่</dt><dd>${formatDate(state.asOf)}</dd></div><div><dt>ศูนย์ต้นทุนไม่ตรง Data</dt><dd>${format(summary.unmapped)} รายการ</dd></div></dl>${warningMarkup(state.preview,summary)}<p class="import-replace-note">เมื่อยืนยัน ระบบจะเข้าคิวเก็บไฟล์ลง Google Drive แล้วอัปเดต Dashboard จากไฟล์ล่าสุดที่ตรวจผ่านในรอบซิงก์ถัดไป ข้อมูลเดิมยังแสดงระหว่างรอดำเนินการ</p></section>`:''}
       <div class="import-footer"><p>${hasPreview?'การตรวจไฟล์ยังไม่เปลี่ยนข้อมูลที่เผยแพร่':'ข้อมูลชุดเดิมยังคงแสดงจนกว่าจะตรวจและยืนยันสำเร็จ'}</p><div><button type="button" class="button" id="importCancel" ${state.saving?'disabled':''}>${state.busy&&!state.saving?'ยกเลิกการอ่านไฟล์':'ปิด'}</button>${!hasPreview?`<button type="button" class="button button-primary" id="importValidate" ${!state.file||state.busy?'disabled':''}>ตรวจสอบไฟล์</button>`:`<button type="button" class="button button-primary" id="importPublish" ${!canPublish||state.busy?'disabled':''}>ยืนยันอัปเดตข้อมูลส่วนกลาง</button>`}</div></div>`;
     document.getElementById('importFile').onchange=event=>selectFile(event.target.files?.[0]);
     document.getElementById('importAsOf').onchange=event=>{
@@ -144,13 +158,15 @@
     if(!store?.publish){state.error='ไม่สามารถเชื่อมต่อระบบอัปเดตส่วนกลางได้ กรุณาโหลดหน้าเว็บใหม่';render();return;}
     state.saving=true;state.busy=true;state.error='';render();
     try {
-      const result=await store.publish({rows:state.preview.data.rows,asOf:state.asOf,filename:state.file.name,sourceHash:state.sourceHash,revision:state.revision});
+      const result=await store.publish({file:state.file,rows:state.preview.data.rows,asOf:state.asOf,filename:state.file.name,sourceHash:state.sourceHash,revision:state.revision});
       if(result?.ok===false||result?.error){const error=new Error(result.message||result.error?.message||'เผยแพร่ข้อมูลไม่สำเร็จ');error.status=result.status;error.code=result.code||result.error?.code;throw error;}
-      state.preview=null;content.innerHTML='<div class="import-success" role="status"><strong>อัปเดตข้อมูลส่วนกลางสำเร็จ</strong><p>กำลังโหลด Dashboard ด้วยข้อมูลชุดใหม่…</p></div>';
-      location.reload();
+      if(!result?.queued)throw new Error('ยังไม่พบการยืนยันรับไฟล์เข้าคิว กรุณาตรวจสถานะแล้วลองอีกครั้ง');
+      state.preview=null;state.file=null;state.sourceHash=null;state.saving=false;state.busy=false;state.queued=true;render();
+      window.dispatchEvent(new Event('order-import-queued'));
     }catch(error){state.error=errorText(error);state.saving=false;state.busy=false;render();}
   }
   button.onclick=()=>{discard();render();dialog.showModal();};
+  button.disabled=false;
   dialog.querySelectorAll('.dialog-close').forEach(el=>{el.onclick=()=>{if(!state.saving)dialog.close()}});
   dialog.addEventListener('cancel',event=>{if(state.saving)event.preventDefault()});
   dialog.addEventListener('click',event=>{if(state.saving&&event.target===dialog){event.preventDefault();event.stopImmediatePropagation()}},true);
